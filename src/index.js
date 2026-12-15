@@ -1,41 +1,29 @@
-import { LpTracker } from './tracker.js';
+import { TradeTracker } from './tracker.js';
 import { config } from './config.js';
 import { listWallets } from './wallets.js';
-import { telegramEnabled, listenCommands } from './telegram.js';
-import { startMorningReportScheduler } from './morning-summary.mjs';
+import { telegramEnabled, listenCommands, setBalanceConnection } from './telegram.js';
 
 async function main() {
-  console.log('=== Meteora LP Smart Wallet Tracker ===');
-  if (!config.rpcUrl) {
-    console.error('ERROR: RPC_URL belum diset. Buat file .env dulu.');
-    process.exit(1);
-  }
+  console.log('=== Solana Wallet Trade Tracker ===');
   if (!telegramEnabled()) {
-    console.error('ERROR: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID belum diset di .env');
+    console.error('ERROR: Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.');
     process.exit(1);
   }
   const wallets = listWallets();
   if (!wallets.length) {
-    console.error('ERROR: belum ada wallet dipantau. Tambah: node src/cli.js add <address> <nama>');
+    console.error('ERROR: No tracked wallets. Add one with: node src/cli.js add <address> <name>');
     process.exit(1);
   }
 
-  const tracker = new LpTracker();
+  const tracker = new TradeTracker();
   await tracker.start();
+  setBalanceConnection(tracker.conn);
 
-  // Jadwalkan laporan pagi otomatis di dalam proses tracker (hemat memori PM2)
-  const reportScheduler = startMorningReportScheduler({
-    conn: tracker.conn,
-    hourWib: config.reportHourWib,
-    minuteWib: config.reportMinute,
-  });
-
-  console.log(`Telegram: siap | minDepositUsd=${config.minDepositUsd} | backfill=${config.backfillMinutes}m`);
-  console.log('Menunggu event add/close liquidity...');
+  console.log(`Telegram: ready | minTradeUsd=${config.minTradeUsd} | backfill=${config.backfillMinutes}m`);
+  console.log('Waiting for wallet buys and sells...');
 
   const shutdown = async (sig) => {
-    console.log(`\n[${sig}] berhenti...`);
-    reportScheduler.stop();
+    console.log(`\n[${sig}] shutting down...`);
     await tracker.stop();
     process.exit(0);
   };
@@ -44,7 +32,7 @@ async function main() {
 
   setInterval(() => {
     const s = tracker.stats;
-    console.log(`[stats] txs=${s.txs} add=${s.adds} close=${s.closes} skip=${s.skipped} err=${s.errors} queue=${tracker.queue.length}`);
+    console.log(`[stats] txs=${s.txs} buys=${s.buys} sells=${s.sells} skip=${s.skipped} errors=${s.errors} queue=${tracker.queue.length}`);
   }, 120_000);
 
   listenCommands().catch((e) => {

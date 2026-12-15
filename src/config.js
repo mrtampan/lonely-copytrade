@@ -23,28 +23,20 @@ export const paths = {
 };
 
 export const config = {
-  rpcUrl: process.env.RPC_URL || fileConfig.rpcUrl || '',
-  wsUrl: process.env.WS_URL || fileConfig.wsUrl || '',
+  rpcUrl: process.env.RPC_URL || fileConfig.rpcUrl || 'https://solana-rpc.publicnode.com',
+  fallbackRpcUrl: process.env.FALLBACK_RPC_URL || fileConfig.fallbackRpcUrl || 'https://api.mainnet-beta.solana.com',
+  wsUrl: process.env.WS_URL || fileConfig.wsUrl || 'wss://solana-rpc.publicnode.com',
+  fallbackWsUrl: process.env.FALLBACK_WS_URL || fileConfig.fallbackWsUrl || 'wss://api.mainnet-beta.solana.com',
   telegram: {
     token: process.env.TELEGRAM_BOT_TOKEN || fileConfig.telegramBotToken || '',
     chatId: Number(process.env.TELEGRAM_CHAT_ID || fileConfig.telegramChatId) || 0,
   },
-  // Minimum quote-side (SOL/USDC) value of a deposit to report. 0 = report everything.
-  minDepositUsd: num(process.env.MIN_DEPOSIT_USD ?? fileConfig.minDepositUsd, 0),
+  // Minimum USD value of a trade to report (0 = report all trades)
+  minTradeUsd: num(process.env.MIN_TRADE_USD ?? fileConfig.minTradeUsd, 0),
   // How far back to backfill on startup (minutes)
   backfillMinutes: num(process.env.BACKFILL_MINUTES ?? fileConfig.backfillMinutes, 10),
-  // Jam & menit laporan pagi (WIB / UTC+7, default: 07:00 WIB)
-  reportHourWib: num(process.env.REPORT_HOUR_WIB ?? fileConfig.reportHourWib, 7),
-  reportMinute: num(process.env.REPORT_MINUTE ?? fileConfig.reportMinute, 0),
   jupiterApiKey: process.env.JUPITER_API_KEY || fileConfig.jupiterApiKey || '',
-  // Basis URL tautan "Lihat di LP Agent" di pesan Telegram.
-  lpagent: {
-    baseUrl: process.env.LPAGENT_BASE || fileConfig.lpagentBaseUrl || 'https://app.lpagent.io',
-  },
   solMint: 'So11111111111111111111111111111111111111112',
   usdcMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  usdtMint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
 };
-
-export const DLMM_PROGRAM = 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo';
-
-if (!config.rpcUrl) console.warn('[warn] RPC_URL belum diset di .env — tracker tidak bisa jalan.');

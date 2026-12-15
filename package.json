@@ -2,13 +2,12 @@
   "name": "meteora-lp-tracker",
   "version": "1.0.0",
   "type": "module",
-  "description": "Track smart wallets adding/closing Meteora DLMM liquidity, notify Telegram",
+  "description": "Track Solana wallet token buys and sells with Telegram notifications",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "report": "node src/morning-summary.mjs",
     "wallets": "node src/cli.js wallets",
-    "test": "node src/cli.js test",
+    "test": "node --test test/trade.test.js",
     "pm2:start": "pm2 start ecosystem.config.cjs",
     "deploy": "bash scripts/deploy.sh",
     "postinstall": "node scripts/patch-anchor.js"
