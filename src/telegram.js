@@ -4,13 +4,40 @@ import { fetchWalletBalances } from './balances.js';
 import { addWallet, removeWallet, listWallets } from './wallets.js';
 
 const MAX_LEN = 4000;
+const BASE_BACKOFF_MS = 5_000;
+const CONFLICT_BACKOFF_MS = 30_000;
 let balanceConnection = null;
+let listenerController = null;
+let isListening = false;
+
+function addJitter(ms) {
+  return Math.round(ms * (1 + Math.random() * 0.2));
+}
+
+function sleep(ms, signal) {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const timer = setTimeout(cleanup, ms);
+    function cleanup() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cleanup);
+      resolve();
+    }
+    signal?.addEventListener('abort', cleanup, { once: true });
+  });
+}
+
+function getRetryAfterMs(json) {
+  const sec = Number(json?.parameters?.retry_after);
+  if (!Number.isFinite(sec) || sec <= 0) return null;
+  return Math.ceil(sec * 1000);
+}
 
 export function telegramEnabled() {
   return Boolean(config.telegram.token && config.telegram.chatId);
 }
 
-async function post(method, body) {
+async function post(method, body, attempt = 0) {
   if (!telegramEnabled()) return null;
   try {
     const response = await fetch(`https://api.telegram.org/bot${config.telegram.token}/${method}`, {
@@ -20,6 +47,14 @@ async function post(method, body) {
       signal: AbortSignal.timeout(15_000),
     });
     const json = await response.json().catch(() => null);
+    if (response.status === 429 && attempt === 0) {
+      const retryAfterMs = getRetryAfterMs(json) ?? 5_000;
+      if (retryAfterMs <= 15_000) {
+        console.warn(`[telegram] ${method} rate limited (429), retrying in ${retryAfterMs}ms`);
+        await sleep(addJitter(retryAfterMs));
+        return post(method, body, attempt + 1);
+      }
+    }
     if (!response.ok || json?.ok === false) {
       console.error(`[telegram] ${method} failed: ${response.status} ${json?.description || ''}`);
       return null;
@@ -98,36 +133,108 @@ export async function handleCommand(message) {
   }
 }
 
-async function fetchUpdates(offset) {
+async function fetchUpdates(offset, pollTimeoutSec, outerSignal) {
+  const controller = new AbortController();
+  const timeoutMs = (pollTimeoutSec + 15) * 1000;
+  const timer = setTimeout(() => controller.abort(new Error('getUpdates timeout')), timeoutMs);
+  const onOuterAbort = () => controller.abort(outerSignal?.reason);
+  outerSignal?.addEventListener('abort', onOuterAbort, { once: true });
+
+  const startedAt = Date.now();
   try {
     const response = await fetch(`https://api.telegram.org/bot${config.telegram.token}/getUpdates`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ offset: offset == null ? undefined : offset + 1, limit: 100, timeout: 0 }),
-      signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({
+        offset: offset == null ? undefined : offset + 1,
+        limit: 100,
+        timeout: pollTimeoutSec,
+        allowed_updates: ['message'],
+      }),
+      signal: controller.signal,
     });
     const json = await response.json().catch(() => null);
+    const elapsedMs = Date.now() - startedAt;
+
     if (!response.ok || !json?.ok) {
-      console.warn(`[telegram] getUpdates failed: ${response.status} ${json?.description || ''}`);
-      return [];
+      const status = response.status;
+      const description = json?.description || '';
+      const retryAfterMs = status === 429 ? (getRetryAfterMs(json) ?? BASE_BACKOFF_MS) : null;
+      const fatal = status === 401 || status === 404;
+      console.warn(`[telegram] getUpdates failed: ${status} ${description}`);
+      return { ok: false, updates: [], status, retryAfterMs, fatal, elapsedMs };
     }
-    return Array.isArray(json.result) ? json.result : [];
+    return { ok: true, updates: Array.isArray(json.result) ? json.result : [], status: response.status, retryAfterMs: null, fatal: false, elapsedMs };
   } catch (error) {
+    const elapsedMs = Date.now() - startedAt;
+    if (outerSignal?.aborted) {
+      return { ok: false, updates: [], status: 0, retryAfterMs: null, fatal: false, aborted: true, elapsedMs };
+    }
     console.warn(`[telegram] getUpdates error: ${error.message}`);
-    return [];
+    return { ok: false, updates: [], status: 0, retryAfterMs: null, fatal: false, elapsedMs };
+  } finally {
+    clearTimeout(timer);
+    outerSignal?.removeEventListener('abort', onOuterAbort);
+  }
+}
+
+export function stopCommandListener() {
+  isListening = false;
+  if (listenerController) {
+    listenerController.abort();
+    listenerController = null;
   }
 }
 
 export async function listenCommands() {
+  const { pollTimeoutSec, pollIdleDelayMs, pollMaxBackoffMs } = config.telegram;
   let offset = null;
-  console.log('[telegram] command listener started');
-  while (true) {
-    const updates = await fetchUpdates(offset);
-    if (!updates.length) {
-      await new Promise(resolve => setTimeout(resolve, 3000));
+  let consecutiveErrors = 0;
+
+  stopCommandListener();
+  listenerController = new AbortController();
+  const { signal } = listenerController;
+  isListening = true;
+
+  console.log(`[telegram] command listener started (long polling timeout=${pollTimeoutSec}s, idleDelay=${pollIdleDelayMs}ms, maxBackoff=${pollMaxBackoffMs}ms)`);
+
+  while (isListening && !signal.aborted) {
+    const result = await fetchUpdates(offset, pollTimeoutSec, signal);
+    if (result.aborted || !isListening || signal.aborted) break;
+
+    if (!result.ok) {
+      if (result.fatal) {
+        console.error(`[telegram] stopping command listener due to non-retryable status ${result.status} (check TELEGRAM_BOT_TOKEN)`);
+        break;
+      }
+      consecutiveErrors += 1;
+      let delayMs;
+      if (result.status === 429 && result.retryAfterMs != null) {
+        delayMs = addJitter(Math.max(1_000, result.retryAfterMs));
+      } else if (result.status === 409) {
+        const scaled = CONFLICT_BACKOFF_MS * Math.pow(2, Math.min(consecutiveErrors - 1, 2));
+        delayMs = addJitter(Math.min(pollMaxBackoffMs, scaled));
+        console.warn(`[telegram] conflict (409): another instance may be polling this bot; waiting ${delayMs}ms`);
+      } else {
+        const scaled = BASE_BACKOFF_MS * Math.pow(2, Math.min(consecutiveErrors - 1, 5));
+        delayMs = addJitter(Math.min(pollMaxBackoffMs, scaled));
+      }
+      await sleep(delayMs, signal);
       continue;
     }
-    for (const update of updates) {
+
+    consecutiveErrors = 0;
+
+    if (!result.updates.length) {
+      // If a long-poll request returns unexpectedly fast, wait longer to avoid tight-looping.
+      const waitMs = pollTimeoutSec > 0 && result.elapsedMs < 1_000
+        ? Math.max(pollIdleDelayMs, BASE_BACKOFF_MS)
+        : pollIdleDelayMs;
+      await sleep(waitMs, signal);
+      continue;
+    }
+
+    for (const update of result.updates) {
       if (typeof update.update_id !== 'number') continue;
       offset = update.update_id;
       const message = update.message || {};
@@ -136,4 +243,7 @@ export async function listenCommands() {
       }
     }
   }
+
+  isListening = false;
+  listenerController = null;
 }

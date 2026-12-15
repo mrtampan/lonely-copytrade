@@ -1,7 +1,7 @@
 import { TradeTracker } from './tracker.js';
 import { config } from './config.js';
 import { listWallets } from './wallets.js';
-import { telegramEnabled, listenCommands, setBalanceConnection } from './telegram.js';
+import { telegramEnabled, listenCommands, stopCommandListener, setBalanceConnection } from './telegram.js';
 
 async function main() {
   console.log('=== Solana Wallet Trade Tracker ===');
@@ -24,6 +24,7 @@ async function main() {
 
   const shutdown = async (sig) => {
     console.log(`\n[${sig}] shutting down...`);
+    stopCommandListener();
     await tracker.stop();
     process.exit(0);
   };

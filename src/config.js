@@ -30,6 +30,9 @@ export const config = {
   telegram: {
     token: process.env.TELEGRAM_BOT_TOKEN || fileConfig.telegramBotToken || '',
     chatId: Number(process.env.TELEGRAM_CHAT_ID || fileConfig.telegramChatId) || 0,
+    pollTimeoutSec: Math.max(0, Math.min(50, num(process.env.TELEGRAM_POLL_TIMEOUT_SEC ?? fileConfig.telegramPollTimeoutSec, 30))),
+    pollIdleDelayMs: Math.max(1000, num(process.env.TELEGRAM_POLL_IDLE_DELAY_MS ?? fileConfig.telegramPollIdleDelayMs, 2000)),
+    pollMaxBackoffMs: Math.max(5000, num(process.env.TELEGRAM_POLL_MAX_BACKOFF_MS ?? fileConfig.telegramPollMaxBackoffMs, 60_000)),
   },
   // Minimum USD value of a trade to report (0 = report all trades)
   minTradeUsd: num(process.env.MIN_TRADE_USD ?? fileConfig.minTradeUsd, 0),
