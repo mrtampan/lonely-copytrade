@@ -1,34 +1,20 @@
-import fs from 'node:fs';
 import { Connection, PublicKey } from '@solana/web3.js';
 import { config, paths } from './config.js';
 import { identifyTrades } from './trade.js';
 import { listWallets } from './wallets.js';
 import { solPriceUsd, tokenMeta, tokenLabel } from './price.js';
-import { notifyTrade, setBalanceConnection } from './telegram.js';
-
-function loadState() {
-  try {
-    const s = JSON.parse(fs.readFileSync(paths.state, 'utf8'));
-    if (Array.isArray(s.seen)) return s;
-  } catch { /* fresh */ }
-  return { seen: [], cursors: {} };
-}
-
-function saveState(state) {
-  try { fs.writeFileSync(paths.state, JSON.stringify(state, null, 2)); } catch { /* ignore */ }
-}
-
-function fmtDateTime(ms) {
-  // Waktu Indonesia Barat (UTC+7)
-  const d = new Date(ms + 7 * 3600_000);
-  const pad = n => String(n).padStart(2, '0');
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} WIB`;
-}
+import { notifyTrade, sendHtml, setBalanceConnection } from './telegram.js';
+import { loadState, saveState, buildPositions, briefingDay, formatBriefings } from './monitoring.js';
 
 export class TradeTracker {
   constructor() {
-    this.state = loadState();
+    this.state = loadState(paths.state);
     this.seen = new Set(this.state.seen);
+    this.recorded = new Set(
+      Object.entries(this.state.trades).flatMap(([wallet, trades]) =>
+        trades.map(trade => this.key(wallet, trade.signature))),
+    );
+    this.sendingBriefing = false;
     this.subs = new Map();
     this.queue = [];
     this.draining = false;
@@ -73,20 +59,54 @@ export class TradeTracker {
   enqueue(wallet, signature) {
     if (!this.running) return;
     const k = this.key(wallet, signature);
-    if (this.seen.has(k) || this.queue.some(q => q.k === k)) return;
-    this.queue.push({ k, wallet, signature, at: Date.now() });
+    if (this.seen.has(k) || this.recorded.has(k) || this.queue.some(q => q.k === k)) return;
+    this.queue.push({ k, wallet, signature, retryAt: 0 });
   }
 
-  markSeen(k) {
-    this.seen.add(k);
-    this.state.seen.push(k);
-    // Batasi histori: simpan 5000 terakhir saja
-    if (this.state.seen.length > 5000) {
-      const drop = this.state.seen.splice(0, this.state.seen.length - 5000);
-      for (const d of drop) this.seen.delete(d);
+  commitState(changes) {
+    const next = { ...this.state, ...changes, lastUpdate: new Date().toISOString() };
+    saveState(paths.state, next);
+    this.state = next;
+  }
+
+  recordTransaction({ k, wallet }, events) {
+    const seen = [...this.state.seen, k].slice(-5000);
+    if (events.length) {
+      const history = [...(this.state.trades[wallet] ?? []), ...events]
+        .sort((a, b) => a.slot - b.slot || a.timestamp - b.timestamp);
+      this.commitState({
+        seen,
+        trades: { ...this.state.trades, [wallet]: history },
+        positions: { ...this.state.positions, [wallet]: buildPositions(history) },
+      });
+      this.recorded.add(k);
+    } else {
+      this.commitState({ seen });
     }
-    this.state.lastUpdate = new Date().toISOString();
-    saveState(this.state);
+    this.seen.add(k);
+    if (this.seen.size > seen.length) this.seen.delete(this.seen.values().next().value);
+  }
+
+  async sendMorningBriefing() {
+    if (!this.running || this.sendingBriefing || this.draining || this.queue.length) return;
+    const day = briefingDay(new Date(), config.telegram.morningBriefingTime);
+    if (!day) return;
+    const sent = new Set(this.state.morningBriefing?.date === day.date
+      ? this.state.morningBriefing.wallets : []);
+    this.sendingBriefing = true;
+    try {
+      const reports = formatBriefings(this.state, this.wallets, day);
+      for (const { address, html } of reports) {
+        if (!this.running) break;
+        if (sent.has(address) || !await sendHtml(html)) continue;
+        sent.add(address);
+        this.commitState({ morningBriefing: { date: day.date, wallets: [...sent] } });
+      }
+    } catch (error) {
+      console.warn(`[briefing] ${error.message}`);
+    } finally {
+      this.sendingBriefing = false;
+    }
   }
 
   async start() {
@@ -98,6 +118,7 @@ export class TradeTracker {
     this.timer = setInterval(() => this.drain(), 1500);
     this.reconcileTimer = setInterval(() => this.reconcile(), 90_000);
     await this.backfill();
+    this.briefingTimer = setInterval(() => void this.sendMorningBriefing(), 60_000);
   }
 
   subscribe(w) {
@@ -115,7 +136,7 @@ export class TradeTracker {
     for (const w of this.wallets) {
       try {
         const sigs = await this.conn.getSignaturesForAddress(new PublicKey(w.address), { limit: 30 }, 'confirmed');
-        for (const s of sigs) {
+        for (const s of sigs.reverse()) {
           if (!s.blockTime || s.blockTime * 1000 < since) continue;
           if (s.err) continue;
           this.enqueue(w.address, s.signature);
@@ -142,66 +163,93 @@ export class TradeTracker {
     if (this.draining || !this.running) return;
     this.draining = true;
     try {
-      const batch = this.queue.splice(0, 15);
-      for (const item of batch) {
-        if (this.seen.has(item.k)) continue;
-        try {
-          await this.processTx(item);
-        } catch (e) {
-          this.stats.errors++;
-          if (await this.failover(e)) this.queue.unshift(item);
-          else {
-            console.warn(`[tx] ${item.signature.slice(0, 10)} failed: ${e.message}`);
-            this.markSeen(item.k);
-          }
+      const count = this.queue.length;
+      let processed = 0;
+      for (let i = 0; i < count && processed < 15 && this.running; i++) {
+        const item = this.queue.shift();
+        if (this.seen.has(item.k) || this.recorded.has(item.k)) continue;
+        if (item.retryAt > Date.now()) {
+          this.queue.push(item);
           continue;
         }
-        this.markSeen(item.k);
+        processed++;
+        let events;
+        try {
+          events = await this.readTrades(item);
+        } catch (error) {
+          this.stats.errors++;
+          const switched = await this.failover(error);
+          item.attempts = (item.attempts ?? 0) + 1;
+          if (item.attempts < 3) {
+            item.retryAt = Date.now() + (switched ? 0 : 5000 * item.attempts);
+            this.queue.push(item);
+          }
+          console.warn(`[tx] ${item.signature.slice(0, 10)} failed: ${error.message}`);
+          continue;
+        }
+        try {
+          this.recordTransaction(item, events);
+        } catch (error) {
+          this.stats.errors++;
+          item.retryAt = Date.now() + 5000;
+          this.queue.push(item);
+          console.error(`[state] ${error.message}`);
+          continue;
+        }
+        for (const event of events) await this.reportTrade(event);
       }
     } finally {
       this.draining = false;
     }
   }
 
-  async processTx({ wallet, signature }) {
+  async readTrades({ wallet, signature }) {
     const tx = await this.conn.getTransaction(signature, {
       commitment: 'confirmed',
       maxSupportedTransactionVersion: 1,
     });
-    if (!tx || tx.meta?.err) return;
+    if (!tx) throw new Error('Transaction unavailable');
     this.stats.txs++;
+    if (!tx.meta || tx.meta.err || !tx.meta.preTokenBalances || !tx.meta.postTokenBalances) return [];
 
-    if (!tx.meta.preTokenBalances || !tx.meta.postTokenBalances) return;
-    const walletMeta = this.wallets.find(w => w.address === wallet);
-    const walletName = walletMeta?.name || wallet.slice(0, 6);
+    const walletName = this.wallets.find(w => w.address === wallet)?.name || wallet.slice(0, 6);
     const solPrice = await solPriceUsd();
     const trades = identifyTrades(tx, wallet, solPrice);
+    const timestamp = tx.blockTime == null ? Date.now() : tx.blockTime * 1000;
+    const events = [];
     for (const trade of trades) {
-      if (config.minTradeUsd > 0 && (trade.amountUsd ?? 0) < config.minTradeUsd) {
-        this.stats.skipped++;
-        continue;
-      }
       const meta = await tokenMeta(trade.tokenMint);
-      const event = {
+      events.push({
         ...trade,
         wallet,
         walletName,
         tokenSymbol: meta?.symbol || null,
         tokenName: meta?.name || tokenLabel(meta, trade.tokenMint),
         signature,
-        datetime: new Date((tx.blockTime || Date.now() / 1000) * 1000).toLocaleString('en-US', { timeZone: 'UTC', timeZoneName: 'short' }),
-      };
-      if (trade.type === 'BUY') this.stats.buys++;
-      else this.stats.sells++;
-      console.log(`[${trade.type}] ${walletName} | ${event.tokenSymbol || trade.tokenMint} | ${trade.tokenAmount} | ${trade.type === 'SELL' ? `${trade.soldPercent?.toFixed(2)}% sold` : ''}`);
-      await notifyTrade(event);
+        slot: tx.slot,
+        timestamp,
+        datetime: new Date(timestamp).toLocaleString('en-US', { timeZone: 'UTC', timeZoneName: 'short' }),
+      });
     }
+    return events;
+  }
+
+  async reportTrade(event) {
+    if (config.minTradeUsd > 0 && (event.amountUsd ?? 0) < config.minTradeUsd) {
+      this.stats.skipped++;
+      return;
+    }
+    if (event.type === 'BUY') this.stats.buys++;
+    else this.stats.sells++;
+    console.log(`[${event.type}] ${event.walletName} | ${event.tokenSymbol || event.tokenMint} | ${event.tokenAmount} | ${event.type === 'SELL' ? `${event.soldPercent?.toFixed(2)}% sold` : ''}`);
+    await notifyTrade(event);
   }
 
   async stop() {
     this.running = false;
     clearInterval(this.timer);
     clearInterval(this.reconcileTimer);
+    clearInterval(this.briefingTimer);
     for (const id of this.subs.values()) {
       await this.conn.removeOnLogsListener(id).catch(() => {});
     }

@@ -64,6 +64,14 @@ For each monitored wallet transaction, the tracker compares pre- and post-transa
 
 This balance-delta approach reports swaps that change a recognized quote asset and a token in the same transaction. Trades routed through other assets, token transfers, airdrops, and complex multi-leg transactions may be ambiguous and are not guaranteed to be classified as trades. USD values are estimates based on the SOL price feed or USD stablecoin amounts.
 
+## Trade history and morning briefings
+
+The tracker records every detected BUY and SELL in `state.json`, including trades below `MIN_TRADE_USD`. It groups trades into positions by wallet and token. Selling at least 99.5% of the pre-trade balance closes the position. A subsequent BUY opens a new position. The history starts when the feature goes live and includes transactions recovered by backfill.
+
+At 08:00 WIB (UTC+7), the bot sends a Telegram briefing for the previous calendar day. It covers every tracked wallet and any wallet with recorded activity that day. Each briefing shows BUY, SELL, and FULL EXIT counts, plus amounts spent, received, and net cash flow for each quote asset (SOL, USDC, or USDT). Net cash flow is the day's sale proceeds minus the day's purchase amounts. Set `MORNING_BRIEFING_TIME=HH:MM` in `.env` to change the delivery time.
+
+If the bot starts after the scheduled time, it sends the briefing once it has processed the transaction queue. It saves delivery progress by wallet in `state.json` so it can resume after a restart.
+
 ## Tests
 
 ```sh

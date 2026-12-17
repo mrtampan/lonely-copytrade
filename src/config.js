@@ -13,6 +13,10 @@ function loadJson(file, fallback) {
 }
 
 const fileConfig = loadJson(path.join(ROOT, 'config.json'), {});
+const briefingTime = process.env.MORNING_BRIEFING_TIME || fileConfig.morningBriefingTime || '08:00';
+if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(briefingTime)) {
+  throw new Error('MORNING_BRIEFING_TIME must be HH:MM (WIB)');
+}
 
 export const ROOT_DIR = ROOT;
 export const paths = {
@@ -28,6 +32,7 @@ export const config = {
   wsUrl: process.env.WS_URL || fileConfig.wsUrl || 'wss://solana-rpc.publicnode.com',
   fallbackWsUrl: process.env.FALLBACK_WS_URL || fileConfig.fallbackWsUrl || 'wss://api.mainnet-beta.solana.com',
   telegram: {
+    morningBriefingTime: briefingTime,
     token: process.env.TELEGRAM_BOT_TOKEN || fileConfig.telegramBotToken || '',
     chatId: Number(process.env.TELEGRAM_CHAT_ID || fileConfig.telegramChatId) || 0,
     pollTimeoutSec: Math.max(0, Math.min(50, num(process.env.TELEGRAM_POLL_TIMEOUT_SEC ?? fileConfig.telegramPollTimeoutSec, 30))),
