@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node src/index.js",
     "wallets": "node src/cli.js wallets",
+    "morning-report": "node src/cli.js morning-report",
     "test": "node --test test/trade.test.js",
     "pm2:start": "pm2 start ecosystem.config.cjs",
     "deploy": "bash scripts/deploy.sh",

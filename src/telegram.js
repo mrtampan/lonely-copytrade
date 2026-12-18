@@ -1,4 +1,5 @@
-import { config } from './config.js';
+import { config, paths } from './config.js';
+import { briefingDay, formatBriefings, loadState } from './monitoring.js';
 import { formatTradeEvent } from './trade-format.js';
 import { fetchWalletBalances } from './balances.js';
 import { addWallet, removeWallet, listWallets } from './wallets.js';
@@ -105,10 +106,32 @@ async function showBalances(argument) {
   return sendHtml(lines.join('\n'));
 }
 
+export async function sendMorningReport() {
+  const day = briefingDay(new Date(), '00:00');
+  const reports = formatBriefings(loadState(paths.state), listWallets(), day);
+  let sent = 0;
+  for (const { html } of reports) {
+    if (await sendHtml(html)) sent++;
+  }
+  return { date: day.date, sent, total: reports.length };
+}
+
+async function handleMorningReport() {
+  try {
+    const { date, sent, total } = await sendMorningReport();
+    if (!total) return sendHtml(`No wallets or trade history to report for ${date} WIB.`);
+    if (sent < total) return sendHtml(`Sent ${sent}/${total} morning reports for ${date} WIB.`);
+  } catch (error) {
+    console.warn(`[briefing] ${error.message}`);
+    return sendHtml('Could not generate the morning report. Check the tracker logs.');
+  }
+}
+
 export async function handleCommand(message) {
   const text = (message.text || '').trim();
   const [rawCommand, ...args] = text.split(/\s+/);
   const command = rawCommand.split('@')[0];
+  if (command === '/morning_report') return handleMorningReport();
   if (command === '/balances') return showBalances(args.join(' ') || null);
   if (command === '/wallets') {
     const wallets = listWallets();
@@ -129,7 +152,7 @@ export async function handleCommand(message) {
     return sendHtml(result.ok ? `Wallet removed: <code>${esc(address)}</code>` : `Could not remove wallet: ${esc(result.error)}`);
   }
   if (command === '/help' || command === '/start') {
-    return sendHtml(['<b>Solana Wallet Tracker Commands</b>', '', '<code>/balances [wallet name or address]</code> — show SOL and token balances', '<code>/wallets</code> — list tracked wallets', '<code>/addwallet &lt;address&gt; [name]</code> — track a wallet', '<code>/removewallet &lt;address&gt;</code> — stop tracking a wallet'].join('\n'));
+    return sendHtml(['<b>Solana Wallet Tracker Commands</b>', '', '<code>/balances [wallet name or address]</code> — show SOL and token balances', '<code>/morning_report</code> — send yesterday’s briefing (WIB)', '<code>/wallets</code> — list tracked wallets', '<code>/addwallet &lt;address&gt; [name]</code> — track a wallet', '<code>/removewallet &lt;address&gt;</code> — stop tracking a wallet'].join('\n'));
   }
 }
 

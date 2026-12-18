@@ -40,6 +40,7 @@ Or use Telegram commands:
 | `/wallets` | List tracked wallets |
 | `/balances` | Show SOL and SPL token balances for all tracked wallets |
 | `/balances <wallet name or address>` | Show balances for one tracked wallet |
+| `/morning_report` | Send yesterday's morning briefing (WIB) |
 | `/help` | Show available bot commands |
 
 The tracker reconciles wallet changes periodically, so a restart is not needed after adding or removing a wallet.
@@ -71,6 +72,14 @@ The tracker records every detected BUY and SELL in `state.json`, including trade
 At 08:00 WIB (UTC+7), the bot sends a Telegram briefing for the previous calendar day. It covers every tracked wallet and any wallet with recorded activity that day. Each briefing shows BUY, SELL, and FULL EXIT counts, plus amounts spent, received, and net cash flow for each quote asset (SOL, USDC, or USDT). Net cash flow is the day's sale proceeds minus the day's purchase amounts. Set `MORNING_BRIEFING_TIME=HH:MM` in `.env` to change the delivery time.
 
 If the bot starts after the scheduled time, it sends the briefing once it has processed the transaction queue. It saves delivery progress by wallet in `state.json` so it can resume after a restart.
+
+Send `/morning_report` in the configured Telegram chat to request yesterday's WIB briefing. From the tracker directory that contains its `state.json`, you can also run:
+
+```sh
+npm run morning-report
+```
+
+Each manual run sends the report for all eligible wallets. The automatic schedule tracks its deliveries separately.
 
 ## Tests
 

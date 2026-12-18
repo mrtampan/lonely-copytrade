@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { listWallets, addWallet, removeWallet } from './wallets.js';
 import { config } from './config.js';
-import { telegramEnabled, sendHtml } from './telegram.js';
+import { telegramEnabled, sendHtml, sendMorningReport } from './telegram.js';
 
 const [, , cmd, ...args] = process.argv;
 
@@ -38,6 +38,34 @@ switch (cmd) {
   case 'list':
     printWallets();
     break;
+  case 'morning-report': {
+    if (!telegramEnabled()) {
+      console.error('Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.');
+      process.exitCode = 1;
+      break;
+    }
+
+    try {
+      const { date, sent, total } = await sendMorningReport();
+      if (!total) {
+        console.error(`No wallets or trade history to report for ${date} WIB.`);
+        process.exitCode = 1;
+        break;
+      }
+
+      const summary = `Sent ${sent}/${total} morning reports to Telegram for ${date} WIB.`;
+      if (sent < total) {
+        console.error(summary);
+        process.exitCode = 1;
+      } else {
+        console.log(summary);
+      }
+    } catch (error) {
+      console.error(`Could not send morning report: ${error.message}`);
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'test': {
     console.log('Primary RPC:', config.rpcUrl);
     console.log('Fallback RPC:', config.fallbackRpcUrl);
@@ -61,5 +89,6 @@ Usage:
   node src/cli.js remove <address>       Remove a wallet
   node src/cli.js wallets                List tracked wallets
   node src/cli.js test                   Test Telegram connection
+  npm run morning-report                 Send yesterday's briefing to Telegram
   npm start                              Start the tracker`);
 }
