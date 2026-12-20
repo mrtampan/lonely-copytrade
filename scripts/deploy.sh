@@ -15,7 +15,7 @@ npm ci
 
 if [ ! -f .env ]; then
   cp .env.example .env
-  echo "Created .env from .env.example. Add JUPITER_API_KEY, then rerun deploy."
+  echo "Created .env from .env.example. Review its settings, then rerun deploy."
   exit 1
 fi
 if [ ! -f user-config.json ]; then
@@ -31,8 +31,6 @@ const cfg = JSON.parse(fs.readFileSync("user-config.json", "utf8"));
 if (!cfg.monitorWallet || cfg.monitorWallet.includes("PASTE_")) throw new Error("Set monitorWallet in user-config.json first.");
 if (cfg.mode === "live" && !process.env.PRIVATE_SECRET_KEY) throw new Error("Set PRIVATE_SECRET_KEY in .env for live mode.");
 '
-grep -qE '^JUPITER_API_KEY=.+$' .env || { echo "Set JUPITER_API_KEY in .env first."; exit 1; }
-
 mkdir -p logs
 pm2 startOrRestart ecosystem.config.cjs --update-env
 pm2 save

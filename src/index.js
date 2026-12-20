@@ -12,10 +12,6 @@ async function main() {
   }
   try { new PublicKey(config.copytrade.monitorWallet); }
   catch { console.error('ERROR: monitorWallet is not a valid Solana address.'); process.exit(1); }
-  if (!config.jupiterApiKey) {
-    console.error('ERROR: JUPITER_API_KEY is required in .env.');
-    process.exit(1);
-  }
   if (config.copytrade.mode === 'live' && !config.privateSecretKey) {
     console.error('ERROR: PRIVATE_SECRET_KEY is required in .env for live mode.');
     process.exit(1);

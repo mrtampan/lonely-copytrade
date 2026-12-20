@@ -10,7 +10,7 @@ cp .env.example .env
 cp user-config.example.json user-config.json
 ```
 
-Set `monitorWallet` in `user-config.json` and `JUPITER_API_KEY` in `.env`. Telegram credentials are optional. In live mode, set `PRIVATE_SECRET_KEY` to a base58 secret or a Solana JSON byte-array. Keep `.env` private.
+Set `monitorWallet` in `user-config.json`. A Jupiter API key is optional; keyless requests work with a lower rate limit. Telegram credentials are optional. In live mode, set `PRIVATE_SECRET_KEY` to a base58 secret or a Solana JSON byte-array. Keep `.env` private.
 
 ## User configuration
 
