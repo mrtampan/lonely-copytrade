@@ -1,26 +1,31 @@
 import { TradeTracker } from './tracker.js';
 import { config } from './config.js';
-import { listWallets } from './wallets.js';
-import { telegramEnabled, listenCommands, stopCommandListener, setBalanceConnection } from './telegram.js';
+import { PublicKey } from '@solana/web3.js';
+import { listenCommands, stopCommandListener, telegramEnabled } from './telegram.js';
+import { copytradeStatus } from './copytrade.js';
 
 async function main() {
-  console.log('=== Solana Wallet Trade Tracker ===');
-  if (!telegramEnabled()) {
-    console.error('ERROR: Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.');
+  console.log('=== Solana Copytrade Trenches ===');
+  if (!config.copytrade.monitorWallet) {
+    console.error('ERROR: Set monitorWallet in user-config.json.');
     process.exit(1);
   }
-  const wallets = listWallets();
-  if (!wallets.length) {
-    console.error('ERROR: No tracked wallets. Add one with: node src/cli.js add <address> <name>');
+  try { new PublicKey(config.copytrade.monitorWallet); }
+  catch { console.error('ERROR: monitorWallet is not a valid Solana address.'); process.exit(1); }
+  if (!config.jupiterApiKey) {
+    console.error('ERROR: JUPITER_API_KEY is required in .env.');
+    process.exit(1);
+  }
+  if (config.copytrade.mode === 'live' && !config.privateSecretKey) {
+    console.error('ERROR: PRIVATE_SECRET_KEY is required in .env for live mode.');
     process.exit(1);
   }
 
   const tracker = new TradeTracker();
   await tracker.start();
-  setBalanceConnection(tracker.conn);
 
-  console.log(`Telegram: ready | minTradeUsd=${config.minTradeUsd} | backfill=${config.backfillMinutes}m`);
-  console.log('Waiting for wallet buys and sells...');
+  console.log(`Copytrade: ${JSON.stringify(copytradeStatus())} | backfill=${config.backfillMinutes}m`);
+  console.log(`Telegram: ${telegramEnabled() ? 'ready' : 'disabled'}; waiting for target wallet trades...`);
 
   const shutdown = async (sig) => {
     console.log(`\n[${sig}] shutting down...`);
@@ -31,17 +36,18 @@ async function main() {
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
+  if (telegramEnabled()) {
+    listenCommands(() => tracker.sendMorningReport(true)).catch(error => {
+      console.error(`[telegram] command listener stopped: ${error.message}`);
+    });
+  }
+
   setInterval(() => {
     const s = tracker.stats;
-    console.log(`[stats] txs=${s.txs} buys=${s.buys} sells=${s.sells} skip=${s.skipped} errors=${s.errors} queue=${tracker.queue.length}`);
+    console.log(`[stats] txs=${s.txs} buys=${s.buys} sells=${s.sells} errors=${s.errors} queue=${tracker.queue.length}`);
   }, 120_000);
 
-  listenCommands().catch((e) => {
-    console.error('Fatal: command listener gagal:', e.message);
-    process.exit(1);
-  });
 }
-
 main().catch(e => {
   console.error('Fatal:', e.message);
   process.exit(1);

@@ -1,5 +1,3 @@
-import { config } from './config.js';
-
 function esc(value) {
   return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
@@ -26,8 +24,4 @@ export function formatTradeEvent(event) {
     `<a href="https://solscan.io/tx/${encodeURIComponent(event.signature)}">View transaction</a>`,
   ].filter(Boolean);
   return lines.join('\n');
-}
-
-export function isQuoteMint(mint) {
-  return mint === config.solMint || mint === config.usdcMint || mint === config.usdtMint;
 }

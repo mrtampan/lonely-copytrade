@@ -1,20 +1,16 @@
 {
-  "name": "meteora-lp-tracker",
+  "name": "solana-copytrade-trenches",
   "version": "1.0.0",
   "type": "module",
-  "description": "Track Solana wallet token buys and sells with Telegram notifications",
+  "description": "Single-wallet Solana copytrade bot with dryrun and live Jupiter swaps",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "wallets": "node src/cli.js wallets",
-    "morning-report": "node src/cli.js morning-report",
     "test": "node --test test/trade.test.js",
     "pm2:start": "pm2 start ecosystem.config.cjs",
-    "deploy": "bash scripts/deploy.sh",
-    "postinstall": "node scripts/patch-anchor.js"
+    "deploy": "bash scripts/deploy.sh"
   },
   "dependencies": {
-    "@meteora-ag/dlmm": "1.9.4",
     "@solana/web3.js": "^1.95.0",
     "bs58": "^5.0.0",
     "dotenv": "^17.3.1"

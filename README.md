@@ -1,49 +1,33 @@
-# Solana Wallet Trade Tracker
+# Solana Copytrade Trenches
 
-Monitor tracked Solana wallets for token buys and sells and send plain-text conclusions to Telegram. Trade directions are inferred from transaction token-balance changes, so monitoring is not limited to Meteora or a single DEX.
+Copy one Solana smartwallet using dryrun or live mode. The bot monitors the single address in `user-config.json`, screens buys, and sells all of its own token balance when the target sells.
 
-## Features
-
-- Real-time wallet transaction monitoring over WebSocket, with a short startup backfill.
-- BUY and SELL alerts showing wallet name, token name/symbol, token amount, quote amount, estimated USD value, transaction time, and Solscan link.
-- SELL alerts show the percentage of the wallet's pre-trade token balance sold and identify full exits.
-- On-demand SOL and SPL token balance reports for one or all tracked wallets.
-- PublicNode RPC/WebSocket as the default provider, with Solana mainnet RPC/WebSocket fallback.
-- Wallet management through Telegram or the command line.
-
-## Requirements and setup
-
-Node.js 18 or later and a Telegram bot are required.
+## Setup
 
 ```sh
 npm install
 cp .env.example .env
+cp user-config.example.json user-config.json
 ```
 
-Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env`. PublicNode is configured as the primary RPC and WebSocket endpoint by default; `api.mainnet-beta.solana.com` is the fallback. Override these with `RPC_URL`, `WS_URL`, `FALLBACK_RPC_URL`, and `FALLBACK_WS_URL` when needed. Set `MIN_TRADE_USD=0` to report every detected trade or raise it to ignore smaller trades.
+Set `monitorWallet` in `user-config.json` and `JUPITER_API_KEY` in `.env`. Telegram credentials are optional. In live mode, set `PRIVATE_SECRET_KEY` to a base58 secret or a Solana JSON byte-array. Keep `.env` private.
 
-## Add tracked wallets
+## User configuration
 
-```sh
-node src/cli.js add <wallet-address> "Wallet Name"
-node src/cli.js wallets
-node src/cli.js remove <wallet-address>
-node src/cli.js test
-```
-
-Or use Telegram commands:
-
-| Command | Description |
+| Setting | Description |
 |---|---|
-| `/addwallet <address> [name]` | Add a tracked wallet |
-| `/removewallet <address>` | Remove a tracked wallet |
-| `/wallets` | List tracked wallets |
-| `/balances` | Show SOL and SPL token balances for all tracked wallets |
-| `/balances <wallet name or address>` | Show balances for one tracked wallet |
-| `/morning_report` | Send yesterday's morning briefing (WIB) |
-| `/help` | Show available bot commands |
+| `mode` | `dryrun` (default) or `live` |
+| `monitorWallet` | The single wallet to monitor |
+| `minSolDeployPerToken` | SOL spent for each qualifying buy |
+| `minSolOpen` | SOL to retain after a buy |
+| `gasReserve` | Additional SOL reserved for transaction fees |
+| `cooldownHours` | How long to ignore the same mint after the bot exits |
+| `screening.minTokenAgeMinutes` | Minimum token age from DexScreener pool data |
+| `screening.maxTokenAgeHours` | Maximum token age from DexScreener pool data |
+| `screening.minSmartwalletBuys` | Target wallet buys for this mint within the configured window |
+| `screening.smartwalletBuyWindowMinutes` | Window used to count target wallet buys |
 
-The tracker reconciles wallet changes periodically, so a restart is not needed after adding or removing a wallet.
+The bot rejects a buy if it cannot get token age data or a Jupiter route. `minSmartwalletBuys` counts repeated buy signals from the configured wallet because only one wallet is monitored.
 
 ## Run
 
@@ -51,40 +35,12 @@ The tracker reconciles wallet changes periodically, so a restart is not needed a
 npm start
 ```
 
-For PM2, use the included `ecosystem.config.cjs`:
+Dryrun obtains a Jupiter quote and logs the simulated buy or full exit without signing or sending a transaction. Live mode signs and executes swaps through Jupiter. On startup, recent transactions are scanned for monitoring but are not copied.
 
-```sh
-pm2 start ecosystem.config.cjs
-pm2 save
-pm2 logs meteora-lp-tracker
-```
+The bot uses Solana RPC/WebSocket for transaction monitoring and falls back to the configured fallback RPC if the primary RPC fails. Telegram sends optional buy and sell alerts.
 
-## How trade detection works
+Each detected target trade and copytrade outcome is appended to the local `jurnal.json` file, including dryrun quotes, live transaction signatures, skipped trades, and failures. This file is local runtime data and is excluded from Git.
 
-For each monitored wallet transaction, the tracker compares pre- and post-transaction token balances. It reports a BUY when a non-quote token balance rises while a recognized quote balance falls; it reports a SELL for the reverse. SOL, wrapped SOL, USDC, and USDT are recognized quote assets. The sell percentage is the sold amount divided by the pre-trade token balance. A sell is labeled `FULL EXIT` when at least 99.5% of that balance was sold.
+## Morning report
 
-This balance-delta approach reports swaps that change a recognized quote asset and a token in the same transaction. Trades routed through other assets, token transfers, airdrops, and complex multi-leg transactions may be ambiguous and are not guaranteed to be classified as trades. USD values are estimates based on the SOL price feed or USD stablecoin amounts.
-
-## Trade history and morning briefings
-
-The tracker records every detected BUY and SELL in `state.json`, including trades below `MIN_TRADE_USD`. It groups trades into positions by wallet and token. Selling at least 99.5% of the pre-trade balance closes the position. A subsequent BUY opens a new position. The history starts when the feature goes live and includes transactions recovered by backfill.
-
-At 08:00 WIB (UTC+7), the bot sends a Telegram briefing for the previous calendar day. It covers every tracked wallet and any wallet with recorded activity that day. Each briefing shows BUY, SELL, and FULL EXIT counts, plus amounts spent, received, and net cash flow for each quote asset (SOL, USDC, or USDT). Net cash flow is the day's sale proceeds minus the day's purchase amounts. Set `MORNING_BRIEFING_TIME=HH:MM` in `.env` to change the delivery time.
-
-If the bot starts after the scheduled time, it sends the briefing once it has processed the transaction queue. It saves delivery progress by wallet in `state.json` so it can resume after a restart.
-
-Send `/morning_report` in the configured Telegram chat to request yesterday's WIB briefing. From the tracker directory that contains its `state.json`, you can also run:
-
-```sh
-npm run morning-report
-```
-
-Each manual run sends the report for all eligible wallets. The automatic schedule tracks its deliveries separately.
-
-## Tests
-
-```sh
-npm test
-```
-
-The offline unit tests cover buy detection, partial/full sell percentage calculations, and English alert formatting.
+When Telegram is configured, the bot sends a report for the previous calendar day in Bangkok time. It includes buy, sell, and full-exit counts, plus quote amounts spent and received. Send `/morning_report` in the configured Telegram chat to request the report manually. Set `MORNING_BRIEFING_TIME=HH:MM` in `.env` to change the daily delivery time; the default is `08:00`.

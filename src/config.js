@@ -13,17 +13,14 @@ function loadJson(file, fallback) {
 }
 
 const fileConfig = loadJson(path.join(ROOT, 'config.json'), {});
-const briefingTime = process.env.MORNING_BRIEFING_TIME || fileConfig.morningBriefingTime || '08:00';
-if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(briefingTime)) {
-  throw new Error('MORNING_BRIEFING_TIME must be HH:MM (WIB)');
+const userConfig = loadJson(path.join(ROOT, 'user-config.json'), {});
+const morningReportTime = process.env.MORNING_BRIEFING_TIME || '08:00';
+if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(morningReportTime)) {
+  throw new Error('MORNING_BRIEFING_TIME must use HH:MM format.');
 }
-
-export const ROOT_DIR = ROOT;
 export const paths = {
-  root: ROOT,
-  wallets: path.join(ROOT, 'wallets.json'),
   state: path.join(ROOT, 'state.json'),
-  logDir: path.join(ROOT, 'logs'),
+  journal: path.join(ROOT, 'jurnal.json'),
 };
 
 export const config = {
@@ -32,18 +29,29 @@ export const config = {
   wsUrl: process.env.WS_URL || fileConfig.wsUrl || 'wss://solana-rpc.publicnode.com',
   fallbackWsUrl: process.env.FALLBACK_WS_URL || fileConfig.fallbackWsUrl || 'wss://api.mainnet-beta.solana.com',
   telegram: {
-    morningBriefingTime: briefingTime,
     token: process.env.TELEGRAM_BOT_TOKEN || fileConfig.telegramBotToken || '',
     chatId: Number(process.env.TELEGRAM_CHAT_ID || fileConfig.telegramChatId) || 0,
-    pollTimeoutSec: Math.max(0, Math.min(50, num(process.env.TELEGRAM_POLL_TIMEOUT_SEC ?? fileConfig.telegramPollTimeoutSec, 30))),
-    pollIdleDelayMs: Math.max(1000, num(process.env.TELEGRAM_POLL_IDLE_DELAY_MS ?? fileConfig.telegramPollIdleDelayMs, 2000)),
-    pollMaxBackoffMs: Math.max(5000, num(process.env.TELEGRAM_POLL_MAX_BACKOFF_MS ?? fileConfig.telegramPollMaxBackoffMs, 60_000)),
+    morningReportTime,
   },
-  // Minimum USD value of a trade to report (0 = report all trades)
-  minTradeUsd: num(process.env.MIN_TRADE_USD ?? fileConfig.minTradeUsd, 0),
   // How far back to backfill on startup (minutes)
   backfillMinutes: num(process.env.BACKFILL_MINUTES ?? fileConfig.backfillMinutes, 10),
   jupiterApiKey: process.env.JUPITER_API_KEY || fileConfig.jupiterApiKey || '',
+  copytrade: {
+    ...userConfig,
+    mode: userConfig.mode === 'live' ? 'live' : 'dryrun',
+    monitorWallet: userConfig.monitorWallet || '',
+    minSolDeployPerToken: num(userConfig.minSolDeployPerToken, 0.01),
+    minSolOpen: num(userConfig.minSolOpen, 0.05),
+    gasReserve: num(userConfig.gasReserve, 0.02),
+    cooldownHours: num(userConfig.cooldownHours, 24),
+    screening: {
+      minTokenAgeMinutes: num(userConfig.screening?.minTokenAgeMinutes, 5),
+      maxTokenAgeHours: num(userConfig.screening?.maxTokenAgeHours, 24),
+      minSmartwalletBuys: Math.max(1, Math.floor(num(userConfig.screening?.minSmartwalletBuys, 1))),
+      smartwalletBuyWindowMinutes: num(userConfig.screening?.smartwalletBuyWindowMinutes, 60),
+    },
+  },
+  privateSecretKey: process.env.PRIVATE_SECRET_KEY || '',
   solMint: 'So11111111111111111111111111111111111111112',
   usdcMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   usdtMint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',

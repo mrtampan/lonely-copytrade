@@ -30,7 +30,7 @@ export async function solPriceUsd() {
   return cache.price || 0;
 }
 
-// Konversi raw amount (string bigint) ke jumlah token, lalu ke USD bila memungkinkan.
+// Convert a raw token amount into its UI amount.
 export function rawToUi(raw, decimals) {
   const s = raw.toString();
   const neg = s.startsWith('-');
@@ -41,17 +41,7 @@ export function rawToUi(raw, decimals) {
   return neg ? -val : val;
 }
 
-export async function valueInUsd({ mint, rawAmount, decimals, solPrice }) {
-  const amount = rawToUi(rawAmount, decimals);
-  if (mint === config.solMint) return { amount, usd: amount * (solPrice || 0), symbol: 'SOL' };
-  if (mint === config.usdcMint) {
-    const ui = Number(rawAmount.toString()) / 1e6;
-    return { amount: ui, usd: ui, symbol: 'USDC' };
-  }
-  return { amount, usd: null, symbol: null };
-}
-
-// ─── Metadata token (symbol & nama) ────────────────────────────────────────
+// Token metadata (symbol and name).
 const metaCache = new Map();
 
 export async function tokenMeta(mint) {
@@ -73,7 +63,7 @@ export async function tokenMeta(mint) {
       }
     }
   } catch { /* fallback below */ }
-  // Fallback: on-chain Metaplex metadata (nama sering tersedia di sini)
+  // Token metadata is optional; use the mint address when no metadata is found.
   metaCache.set(mint, { at: Date.now(), meta: null });
   return null;
 }
