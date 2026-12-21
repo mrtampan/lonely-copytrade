@@ -54,12 +54,15 @@ let connection;
 export function setCopytradeConnection(conn) { connection = conn; }
 
 async function tokenAgeMinutes(mint) {
-  const response = await fetch(`https://api.dexscreener.com/token-pairs/v1/solana/${mint}`, { signal: AbortSignal.timeout(8_000) });
-  if (!response.ok) throw new Error(`DexScreener age check ${response.status}`);
-  const pairs = await response.json();
-  const timestamps = (Array.isArray(pairs) ? pairs : []).map(pair => Number(pair.pairCreatedAt)).filter(n => n > 0);
-  if (!timestamps.length) throw new Error('Token age is unavailable from DexScreener.');
-  return Math.max(0, (Date.now() - Math.min(...timestamps)) / 60_000);
+  const url = new URL('https://api.jup.ag/tokens/v2/search');
+  url.searchParams.set('query', mint);
+  const response = await fetch(url, { headers: headers(), signal: AbortSignal.timeout(8_000) });
+  if (!response.ok) throw new Error(`Jupiter token age check ${response.status}`);
+  const tokens = await response.json();
+  const token = Array.isArray(tokens) ? tokens.find(item => item?.id === mint) : undefined;
+  const createdAt = Date.parse(token?.firstPool?.createdAt);
+  if (!Number.isFinite(createdAt) || createdAt <= 0) throw new Error('First pool creation time is unavailable from Jupiter.');
+  return Math.max(0, (Date.now() - createdAt) / 60_000);
 }
 
 function buyCount(mint) {

@@ -10,7 +10,7 @@ cp .env.example .env
 cp user-config.example.json user-config.json
 ```
 
-Set `monitorWallet` in `user-config.json`. A Jupiter API key is optional; keyless requests work with a lower rate limit. Telegram credentials are optional. In live mode, set `PRIVATE_SECRET_KEY` to a base58 secret or a Solana JSON byte-array. Keep `.env` private.
+Set `monitorWallet` in `user-config.json`. Set `JUPITER_API_KEY` in `.env` to authenticate token age checks and swaps. Keyless requests have a lower rate limit. Telegram credentials are optional. In live mode, set `PRIVATE_SECRET_KEY` to a base58 secret or a Solana JSON byte-array. Keep `.env` private.
 
 ## User configuration
 
@@ -22,8 +22,8 @@ Set `monitorWallet` in `user-config.json`. A Jupiter API key is optional; keyles
 | `minSolOpen` | SOL to retain after a buy |
 | `gasReserve` | Additional SOL reserved for transaction fees |
 | `cooldownHours` | How long to ignore the same mint after the bot exits |
-| `screening.minTokenAgeMinutes` | Minimum token age from DexScreener pool data |
-| `screening.maxTokenAgeHours` | Maximum token age from DexScreener pool data |
+| `screening.minTokenAgeMinutes` | Minimum time since the first pool was created, according to Jupiter |
+| `screening.maxTokenAgeHours` | Maximum time since the first pool was created, according to Jupiter |
 | `screening.minSmartwalletBuys` | Target wallet buys for this mint within the configured window |
 | `screening.smartwalletBuyWindowMinutes` | Window used to count target wallet buys |
 
