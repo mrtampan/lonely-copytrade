@@ -72,6 +72,7 @@ export function identifyTrades(tx, wallet, solPrice = 0) {
       type: sold ? 'SELL' : 'BUY',
       tokenMint: mint,
       tokenAmount,
+      tokenDecimals: token.decimals,
       amountUsd: quote.quoteUsd,
       quoteAmount: quote.quoteAmount,
       quoteMint: quote.quoteMint,

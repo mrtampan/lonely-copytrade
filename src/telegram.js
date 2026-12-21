@@ -1,5 +1,5 @@
 import { config } from './config.js';
-import { formatTradeEvent } from './trade-format.js';
+import { formatCopytradeEvent } from './trade-format.js';
 
 let commandController;
 
@@ -33,9 +33,9 @@ export async function sendHtml(text) {
   }
 }
 
-export async function notifyTrade(event) {
+export async function notifyCopytrade(trade) {
   if (!telegramEnabled()) return;
-  return sendHtml(formatTradeEvent(event));
+  return sendHtml(formatCopytradeEvent(trade));
 }
 
 export function stopCommandListener() {

@@ -68,6 +68,27 @@ export async function tokenMeta(mint) {
   return null;
 }
 
+export async function largestTokenPool(mint) {
+  try {
+    const response = await fetch(`https://api.dexscreener.com/token-pairs/v1/solana/${encodeURIComponent(mint)}`, {
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!response.ok) return null;
+    const pairs = await response.json();
+    if (!Array.isArray(pairs)) return null;
+    let largest = null;
+    for (const pair of pairs) {
+      const tvlUsd = pair?.liquidity?.usd;
+      if (!pair?.pairAddress || !Number.isFinite(tvlUsd) || tvlUsd < 0) continue;
+      if (pair.baseToken?.address !== mint && pair.quoteToken?.address !== mint) continue;
+      if (!largest || tvlUsd > largest.tvlUsd) largest = { address: pair.pairAddress, dex: pair.dexId ?? null, tvlUsd };
+    }
+    return largest;
+  } catch {
+    return null;
+  }
+}
+
 export function tokenLabel(meta, mint) {
   if (meta?.symbol && meta?.name && meta.name !== meta.symbol) return `${meta.symbol} (${meta.name})`;
   if (meta?.symbol) return meta.symbol;

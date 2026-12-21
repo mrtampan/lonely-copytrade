@@ -21,6 +21,7 @@ if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(morningReportTime)) {
 export const paths = {
   state: path.join(ROOT, 'state.json'),
   journal: path.join(ROOT, 'journal.json'),
+  history: path.join(ROOT, 'history.json'),
 };
 
 export const config = {

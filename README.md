@@ -37,10 +37,12 @@ npm start
 
 Dryrun obtains a Jupiter quote and logs the simulated buy or full exit without signing or sending a transaction. Live mode signs and executes swaps through Jupiter. On startup, recent transactions are scanned for monitoring but are not copied.
 
-The bot uses Solana RPC/WebSocket for transaction monitoring and falls back to the configured fallback RPC if the primary RPC fails. Telegram sends optional buy and sell alerts.
+The bot uses Solana RPC/WebSocket for transaction monitoring and falls back to the configured fallback RPC if the primary RPC fails. Telegram sends trade alerts for successful copytrade BUY and SELL ALL actions in dryrun or live mode.
 
 Each detected target trade and copytrade outcome is appended to the local `journal.json` file, including dryrun quotes, live transaction signatures, skipped trades, and failures. This file is local runtime data and is excluded from Git.
 
+The local `history.json` records successful bot actions with token metadata, trade amounts, and BUY entry price in SOL when available. Market snapshots include Jupiter token liquidity in USD and the USD pool TVL of the largest pool by liquidity found on DexScreener, along with its address and DEX. Missing market data is stored as `null`. This file is excluded from Git.
+
 ## Morning report
 
-When Telegram is configured, the bot sends a report for the previous calendar day in Bangkok time. It includes buy, sell, and full-exit counts, plus quote amounts spent and received. Send `/morning_report` in the configured Telegram chat to request the report manually. Set `MORNING_BRIEFING_TIME=HH:MM` in `.env` to change the daily delivery time; the default is `08:00`.
+When Telegram is configured, the bot sends a report if it copied trades on the previous calendar day in Bangkok time. The report shows BUY and SELL ALL counts by mode, SOL spent, and SOL received when available. Send `/morning_report` in the configured Telegram chat to request the report manually. Set `MORNING_BRIEFING_TIME=HH:MM` in `.env` to change the daily delivery time; the default is `08:00`.

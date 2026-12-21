@@ -2,7 +2,8 @@ import { Connection, PublicKey } from '@solana/web3.js';
 import { config, paths } from './config.js';
 import { identifyTrades } from './trade.js';
 import { solPriceUsd, tokenMeta, tokenLabel } from './price.js';
-import { notifyTrade, sendHtml, telegramEnabled } from './telegram.js';
+import { notifyCopytrade, sendHtml, telegramEnabled } from './telegram.js';
+import { readHistory } from './journal.js';
 import { handleCopytrade, setCopytradeConnection } from './copytrade.js';
 import { loadState, saveState } from './monitoring.js';
 
@@ -66,26 +67,10 @@ export class TradeTracker {
     this.queue.push({ key, signature, retryAt: 0, backfill });
   }
 
-  commitTransaction(key, events) {
+  commitTransaction(key) {
     const seen = [...this.state.seen, key].slice(-5000);
     const latest = loadState(paths.state);
-    const dailyTrades = { ...(latest.dailyTrades || {}) };
-    for (const event of events) {
-      const date = wibDateAndTime(event.timestamp).date;
-      const summary = dailyTrades[date] ||= { buys: 0, sells: 0, fullExits: 0, quotes: {} };
-      const quote = summary.quotes[event.quoteSymbol] ||= { spent: 0, received: 0 };
-      if (event.type === 'BUY') {
-        summary.buys++;
-        quote.spent += Number(event.quoteAmount || 0);
-      } else {
-        summary.sells++;
-        if (event.soldAll) summary.fullExits++;
-        quote.received += Number(event.quoteAmount || 0);
-      }
-    }
-    const dates = Object.keys(dailyTrades).sort();
-    for (const date of dates.slice(0, Math.max(0, dates.length - 8))) delete dailyTrades[date];
-    this.state = { ...latest, seen, dailyTrades, lastUpdate: new Date().toISOString() };
+    this.state = { ...latest, seen, lastUpdate: new Date().toISOString() };
     saveState(paths.state, this.state);
     this.seen.add(key);
     if (this.seen.size > seen.length) this.seen.delete(this.seen.values().next().value);
@@ -147,7 +132,7 @@ export class TradeTracker {
           console.warn(`[tx] ${item.signature.slice(0, 10)} failed: ${error.message}`);
           continue;
         }
-        try { this.commitTransaction(item.key, events); }
+        try { this.commitTransaction(item.key); }
         catch (error) {
           this.stats.errors++;
           item.retryAt = Date.now() + 5000;
@@ -194,11 +179,11 @@ export class TradeTracker {
   }
 
   async reportTrade(event) {
-    await handleCopytrade(event);
+    const copiedTrade = await handleCopytrade(event);
     if (event.type === 'BUY') this.stats.buys++;
     else this.stats.sells++;
     console.log(`[${event.type}] ${event.tokenSymbol || event.tokenMint} | ${event.tokenAmount}`);
-    await notifyTrade(event);
+    if (copiedTrade) await notifyCopytrade(copiedTrade);
   }
 
   async sendMorningReport(force = false) {
@@ -208,18 +193,29 @@ export class TradeTracker {
     const date = previousDate(now.date);
     if (!force && this.state.morningReport?.sentForDate === date) return;
 
-    const summary = this.state.dailyTrades?.[date] || { buys: 0, sells: 0, fullExits: 0, quotes: {} };
-    const lines = [
-      `<b>Morning Report | ${date} WIB</b>`,
-      `<b>Copytrade Target</b>`,
-      `<code>${this.wallet}</code>`,
-      `BUY: ${summary.buys} | SELL: ${summary.sells} | FULL EXIT: ${summary.fullExits}`,
-    ];
-    for (const [symbol, quote] of Object.entries(summary.quotes)) {
-      const format = amount => Number(amount).toLocaleString('en-US', { maximumFractionDigits: 9 });
-      lines.push(`${symbol}: spent ${format(quote.spent)} | received ${format(quote.received)} | net ${format(quote.received - quote.spent)}`);
+    let trades;
+    try {
+      trades = readHistory().filter(trade => wibDateAndTime(Date.parse(trade.recordedAt)).date === date);
+    } catch (error) {
+      console.error(`[history] Could not read the morning report: ${error.message}`);
+      return false;
     }
-    if (!Object.keys(summary.quotes).length) lines.push('No trades recorded.');
+    if (!trades.length && !force) return false;
+
+    const lines = [`<b>Copytrade Morning Report | ${date} WIB</b>`];
+    const format = amount => amount.toLocaleString('en-US', { maximumFractionDigits: 9 });
+    for (const [mode, label] of [['dryrun', 'DRY RUN'], ['live', 'LIVE']]) {
+      const buys = trades.filter(trade => trade.mode === mode && trade.action === 'BUY');
+      const sells = trades.filter(trade => trade.mode === mode && trade.action === 'SELL');
+      if (!buys.length && !sells.length) continue;
+      lines.push(`<b>${label}</b>`, `BUY: ${buys.length} | SELL ALL: ${sells.length}`);
+      if (buys.length) lines.push(`SOL spent: ${format(buys.reduce((total, trade) => total + trade.solSpent, 0))}`);
+      const exitsWithProceeds = sells.filter(trade => trade.solReceived != null);
+      if (exitsWithProceeds.length) {
+        lines.push(`SOL received: ${format(exitsWithProceeds.reduce((total, trade) => total + trade.solReceived, 0))}`);
+      }
+    }
+    if (!trades.length) lines.push('No copied trades recorded.');
 
     if (!await sendHtml(lines.join('\n'))) return false;
     const latest = loadState(paths.state);

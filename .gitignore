@@ -7,6 +7,8 @@ state.json
 state.json.tmp
 journal.json
 journal.json.tmp
+history.json
+history.json.tmp
 logs/
 user-config.json
 

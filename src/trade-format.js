@@ -1,3 +1,19 @@
+export function formatCopytradeEvent(trade) {
+  const isBuy = trade.action === 'BUY';
+  const format = amount => Number(amount).toLocaleString('en-US', { maximumFractionDigits: 9 });
+  const label = esc(trade.tokenSymbol || trade.tokenName || trade.tokenMint);
+  const lines = [
+    `<b>${trade.mode === 'live' ? 'LIVE' : 'DRY RUN'} | ${isBuy ? 'BUY' : 'SELL ALL'} ${label}</b>`,
+    `Token mint: <code>${esc(trade.tokenMint)}</code>`,
+  ];
+  if (trade.tokenAmount != null) lines.push(`Token amount: ${format(trade.tokenAmount)}`);
+  else if (trade.tokenAmountRaw != null) lines.push(`Token amount (raw units): ${esc(trade.tokenAmountRaw)}`);
+  if (trade.solSpent != null) lines.push(`Spent: ${format(trade.solSpent)} SOL`);
+  if (trade.solReceived != null) lines.push(`Received: ${format(trade.solReceived)} SOL`);
+  if (trade.botSignature) lines.push(`<a href="https://solscan.io/tx/${encodeURIComponent(trade.botSignature)}">View bot transaction</a>`);
+  return lines.join('\n');
+}
+
 function esc(value) {
   return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

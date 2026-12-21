@@ -2,7 +2,8 @@ import bs58 from 'bs58';
 import { Keypair, PublicKey, VersionedTransaction } from '@solana/web3.js';
 import { config, paths } from './config.js';
 import { loadState, saveState } from './monitoring.js';
-import { appendJournal } from './journal.js';
+import { appendHistory, appendJournal } from './journal.js';
+import { largestTokenPool, rawToUi } from './price.js';
 
 const SOL = config.solMint;
 const LAMPORTS = 1_000_000_000;
@@ -53,13 +54,16 @@ async function executeSwap(inputMint, outputMint, amount) {
 let connection;
 export function setCopytradeConnection(conn) { connection = conn; }
 
-async function tokenAgeMinutes(mint) {
+async function jupiterToken(mint, timeout = 8_000) {
   const url = new URL('https://api.jup.ag/tokens/v2/search');
   url.searchParams.set('query', mint);
-  const response = await fetch(url, { headers: headers(), signal: AbortSignal.timeout(8_000) });
+  const response = await fetch(url, { headers: headers(), signal: AbortSignal.timeout(timeout) });
   if (!response.ok) throw new Error(`Jupiter token age check ${response.status}`);
   const tokens = await response.json();
-  const token = Array.isArray(tokens) ? tokens.find(item => item?.id === mint) : undefined;
+  return Array.isArray(tokens) ? tokens.find(item => item?.id === mint) : undefined;
+}
+
+function tokenAgeMinutes(token) {
   const createdAt = Date.parse(token?.firstPool?.createdAt);
   if (!Number.isFinite(createdAt) || createdAt <= 0) throw new Error('First pool creation time is unavailable from Jupiter.');
   return Math.max(0, (Date.now() - createdAt) / 60_000);
@@ -72,8 +76,8 @@ function buyCount(mint) {
   return buys.length;
 }
 
-async function screenBuy(mint) {
-  const age = await tokenAgeMinutes(mint);
+function screenBuy(mint, token) {
+  const age = tokenAgeMinutes(token);
   if (age < cfg.screening.minTokenAgeMinutes) return `token is too young (${age.toFixed(1)} minutes)`;
   if (age > cfg.screening.maxTokenAgeHours * 60) return `token exceeds the maximum age (${(age / 60).toFixed(1)} hours)`;
   const count = buyCount(mint);
@@ -89,27 +93,34 @@ function cooldownRemaining(mint) {
 async function buy(event) {
   const mint = event.tokenMint;
   if (cooldownRemaining(mint)) return { status: 'skipped', reason: 'cooldown is active' };
-  const reason = await screenBuy(mint);
+  const token = await jupiterToken(mint);
+  const reason = screenBuy(mint, token);
   if (reason) return { status: 'skipped', reason };
-  const amountSol = cfg.minSolDeployPerToken;
-  if (!(amountSol > 0)) return { status: 'skipped', reason: 'minSolDeployPerToken must be greater than zero' };
+  if (!(cfg.minSolDeployPerToken > 0)) return { status: 'skipped', reason: 'minSolDeployPerToken must be greater than zero' };
+  const spend = Math.floor(cfg.minSolDeployPerToken * LAMPORTS);
+  const amountSol = spend / LAMPORTS;
   if (cfg.mode === 'dryrun') {
-    const route = await quote(SOL, mint, Math.floor(amountSol * LAMPORTS));
+    const route = await quote(SOL, mint, spend);
     console.log(`[copytrade][DRYRUN] BUY ${amountSol} SOL -> ${mint}; estimated output=${route.outAmount} raw units`);
-    state.copytrade.positions[mint] = { openedAt: Date.now(), dryrun: true, tokenAmountOut: route.outAmount };
+    const position = state.copytrade.positions[mint];
+    const priorAmount = position?.dryrun ? BigInt(position.tokenAmountOut ?? 0) : 0n;
+    state.copytrade.positions[mint] = {
+      openedAt: position?.dryrun ? position.openedAt : Date.now(),
+      dryrun: true,
+      tokenAmountOut: (priorAmount + BigInt(route.outAmount)).toString(),
+    };
     save();
-    return { status: 'dryrun_quoted', solAmountIn: amountSol, tokenAmountOut: route.outAmount };
+    return { status: 'dryrun_quoted', solAmountIn: amountSol, tokenAmountOut: route.outAmount, token };
   }
   const owner = trader();
   const balance = await connection.getBalance(owner.publicKey, 'confirmed');
   const reserve = (cfg.minSolOpen + cfg.gasReserve) * LAMPORTS;
-  const spend = Math.floor(amountSol * LAMPORTS);
   if (balance - spend < reserve) throw new Error(`Insufficient SOL balance: ${(reserve / LAMPORTS).toFixed(4)} SOL must remain`);
   const result = await executeSwap(SOL, mint, spend);
   state.copytrade.positions[mint] = { openedAt: Date.now(), signature: result.signature };
   save();
   console.log(`[copytrade][LIVE] BUY ${mint} tx=${result.signature}`);
-  return { status: 'executed', solAmountIn: amountSol, tokenAmountOut: result.outAmount, botSignature: result.signature };
+  return { status: 'executed', solAmountIn: amountSol, tokenAmountOut: result.outAmount, botSignature: result.signature, token };
 }
 
 async function sellAll(event) {
@@ -139,6 +150,41 @@ async function sellAll(event) {
   save();
   console.log(`[copytrade][LIVE] SELL ALL ${mint} tx=${result.signature}`);
   return { status: 'executed', tokenAmountIn: amount.toString(), solAmountOut: result.outAmount, botSignature: result.signature };
+}
+
+async function copytradeHistory(base, result, token, tokenDecimals) {
+  const recordedAt = new Date().toISOString();
+  const [metadata, pool] = await Promise.all([
+    token ?? jupiterToken(base.tokenMint, 3_000).catch(() => null),
+    largestTokenPool(base.tokenMint),
+  ]);
+  const decimals = tokenDecimals ?? metadata?.decimals ?? null;
+  const rawAmount = result.tokenAmountOut ?? result.tokenAmountIn ?? null;
+  const tokenAmount = rawAmount != null && decimals != null ? rawToUi(rawAmount, decimals) : null;
+  return {
+    mode: base.mode,
+    action: base.action,
+    status: result.status,
+    targetSignature: base.targetSignature,
+    botSignature: result.botSignature ?? null,
+    recordedAt,
+    tokenMint: base.tokenMint,
+    tokenSymbol: metadata?.symbol ?? base.tokenSymbol ?? null,
+    tokenName: metadata?.name ?? base.tokenName ?? null,
+    tokenDecimals: decimals,
+    tokenAmount,
+    tokenAmountRaw: rawAmount,
+    solSpent: result.solAmountIn ?? null,
+    solReceived: result.solAmountOut != null ? rawToUi(result.solAmountOut, 9) : null,
+    entryPriceSol: tokenAmount > 0 && result.solAmountIn != null ? result.solAmountIn / tokenAmount : null,
+    marketPriceUsd: metadata?.usdPrice ?? null,
+    marketCapUsd: metadata?.mcap ?? null,
+    liquidityUsd: metadata?.liquidity ?? null,
+    tvlUsd: pool?.tvlUsd ?? null,
+    tvlPoolAddress: pool?.address ?? null,
+    tvlDex: pool?.dex ?? null,
+    firstPoolCreatedAt: metadata?.firstPool?.createdAt ?? null,
+  };
 }
 
 export async function handleCopytrade(event) {
@@ -176,8 +222,15 @@ export async function handleCopytrade(event) {
   } else {
     return;
   }
-  try { appendJournal({ ...base, ...result }); }
+  const { token, ...outcome } = result;
+  try { appendJournal({ ...base, ...outcome }); }
   catch (error) { console.error(`[journal] Could not write ${event.type} ${event.tokenMint}: ${error.message}`); }
+
+  if (!['executed', 'dryrun_quoted', 'dryrun_simulated'].includes(outcome.status)) return;
+  const history = await copytradeHistory(base, outcome, token, event.tokenDecimals);
+  try { appendHistory(history); }
+  catch (error) { console.error(`[history] Could not write ${event.type} ${event.tokenMint}: ${error.message}`); }
+  return history;
 }
 
 export function copytradeStatus() {
