@@ -10,7 +10,7 @@ export function appendJournal(entry) {
     journal = { version: 1, entries: [] };
   }
 
-  if (!Array.isArray(journal.entries)) throw new Error('jurnal.json must contain an entries array.');
+  if (!Array.isArray(journal.entries)) throw new Error('journal.json must contain an entries array.');
   const id = `${entry.mode}:${entry.targetSignature}:${entry.action}:${entry.tokenMint}`;
   if (journal.entries.some(item => item.id === id)) return false;
   journal.entries.push({ id, ...entry, recordedAt: new Date().toISOString() });

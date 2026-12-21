@@ -39,7 +39,7 @@ Dryrun obtains a Jupiter quote and logs the simulated buy or full exit without s
 
 The bot uses Solana RPC/WebSocket for transaction monitoring and falls back to the configured fallback RPC if the primary RPC fails. Telegram sends optional buy and sell alerts.
 
-Each detected target trade and copytrade outcome is appended to the local `jurnal.json` file, including dryrun quotes, live transaction signatures, skipped trades, and failures. This file is local runtime data and is excluded from Git.
+Each detected target trade and copytrade outcome is appended to the local `journal.json` file, including dryrun quotes, live transaction signatures, skipped trades, and failures. This file is local runtime data and is excluded from Git.
 
 ## Morning report
 
