@@ -22,6 +22,33 @@ function previousDate(date) {
   return new Date(Date.UTC(year, month - 1, day - 1)).toISOString().slice(0, 10);
 }
 
+function realizedPnl(history, mode, sells) {
+  const dailyExits = new Set(sells);
+  const positions = new Map();
+  const totals = { proceeds: 0, cost: 0, closed: 0 };
+  for (const trade of history) {
+    if (trade.mode !== mode) continue;
+    const mint = trade.tokenMint;
+    const position = positions.get(mint);
+    if (trade.action === 'BUY') {
+      const cost = position ? position.cost : 0;
+      const amount = position ? position.amount : 0n;
+      positions.set(mint, {
+        cost: cost != null && Number.isFinite(trade.solSpent) ? cost + trade.solSpent : null,
+        amount: amount != null && trade.tokenAmountRaw != null ? amount + BigInt(trade.tokenAmountRaw) : null,
+      });
+    } else if (trade.action === 'SELL') {
+      positions.delete(mint);
+      if (!dailyExits.has(trade) || position?.cost == null || !Number.isFinite(trade.solReceived)) continue;
+      if (position.amount != null && trade.tokenAmountRaw != null && position.amount !== BigInt(trade.tokenAmountRaw)) continue;
+      totals.proceeds += trade.solReceived;
+      totals.cost += position.cost;
+      totals.closed++;
+    }
+  }
+  return totals;
+}
+
 export class TradeTracker {
   constructor() {
     this.state = loadState(paths.state);
@@ -193,9 +220,10 @@ export class TradeTracker {
     const date = previousDate(now.date);
     if (!force && this.state.morningReport?.sentForDate === date) return;
 
-    let trades;
+    let history, trades;
     try {
-      trades = readHistory().filter(trade => wibDateAndTime(Date.parse(trade.recordedAt)).date === date);
+      history = readHistory();
+      trades = history.filter(trade => wibDateAndTime(Date.parse(trade.recordedAt)).date === date);
     } catch (error) {
       console.error(`[history] Could not read the morning report: ${error.message}`);
       return false;
@@ -209,11 +237,25 @@ export class TradeTracker {
       const sells = trades.filter(trade => trade.mode === mode && trade.action === 'SELL');
       if (!buys.length && !sells.length) continue;
       lines.push(`<b>${label}</b>`, `BUY: ${buys.length} | SELL ALL: ${sells.length}`);
-      if (buys.length) lines.push(`SOL spent: ${format(buys.reduce((total, trade) => total + trade.solSpent, 0))}`);
-      const exitsWithProceeds = sells.filter(trade => trade.solReceived != null);
-      if (exitsWithProceeds.length) {
-        lines.push(`SOL received: ${format(exitsWithProceeds.reduce((total, trade) => total + trade.solReceived, 0))}`);
+      const buysWithCost = buys.filter(trade => Number.isFinite(trade.solSpent));
+      const exitsWithProceeds = sells.filter(trade => Number.isFinite(trade.solReceived));
+      const spent = buysWithCost.reduce((total, trade) => total + trade.solSpent, 0);
+      const received = exitsWithProceeds.reduce((total, trade) => total + trade.solReceived, 0);
+      const boughtCoverage = buysWithCost.length < buys.length ? ` (${buysWithCost.length}/${buys.length} buys recorded)` : '';
+      const soldCoverage = exitsWithProceeds.length < sells.length ? ` (${exitsWithProceeds.length}/${sells.length} sells recorded)` : '';
+      lines.push(`Total SOL spent: ${buys.length && !buysWithCost.length ? 'N/A' : `${format(spent)} SOL`}${boughtCoverage}`);
+      lines.push(`Total SOL received: ${sells.length && !exitsWithProceeds.length ? 'N/A' : `${format(received)} SOL`}${soldCoverage}`);
+
+      const { proceeds, cost, closed } = realizedPnl(history, mode, sells);
+      let pnl = sells.length ? 'N/A' : '0 SOL';
+      if (closed) {
+        const net = proceeds - cost;
+        const signed = (amount, maximumFractionDigits) => amount.toLocaleString('en-US', { maximumFractionDigits, signDisplay: 'exceptZero' });
+        pnl = `${signed(net, 9)} SOL`;
+        if (cost > 0) pnl += ` (${signed(net / cost * 100, 2)}%)`;
       }
+      const pnlCoverage = closed < sells.length ? ` [${closed}/${sells.length} sells with PnL]` : '';
+      lines.push(`Realized PnL: ${pnl}${pnlCoverage}`);
     }
     if (!trades.length) lines.push('No copied trades recorded.');
 
