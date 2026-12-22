@@ -3,7 +3,7 @@ import { Keypair, PublicKey, VersionedTransaction } from '@solana/web3.js';
 import { config, paths } from './config.js';
 import { loadState, saveState } from './monitoring.js';
 import { appendHistory, appendJournal } from './journal.js';
-import { largestTokenPool, rawToUi } from './price.js';
+import { largestTokenPool, rawToUi, solPriceUsd } from './price.js';
 
 const SOL = config.solMint;
 const LAMPORTS = 1_000_000_000;
@@ -132,7 +132,17 @@ async function sellAll(event) {
     delete state.copytrade.positions[mint];
     state.copytrade.cooldowns[mint] = Date.now() + cfg.cooldownHours * 3_600_000;
     save();
-    return { status: 'dryrun_simulated', tokenAmountIn: position.tokenAmountOut || null };
+    const tokenAmountIn = position.tokenAmountOut || null;
+    let solAmountOut = null;
+    if (tokenAmountIn != null && BigInt(tokenAmountIn) > 0n) {
+      try {
+        const route = await quote(mint, SOL, tokenAmountIn);
+        solAmountOut = route.outAmount;
+      } catch (error) {
+        console.warn(`[copytrade][DRYRUN] SELL quote unavailable for ${mint}: ${error.message}`);
+      }
+    }
+    return { status: 'dryrun_simulated', tokenAmountIn, solAmountOut };
   }
   const owner = trader();
   const accounts = await connection.getParsedTokenAccountsByOwner(owner.publicKey, { mint: new PublicKey(mint) }, 'confirmed');
@@ -154,9 +164,12 @@ async function sellAll(event) {
 
 async function copytradeHistory(base, result, token, tokenDecimals) {
   const recordedAt = new Date().toISOString();
-  const [metadata, pool] = await Promise.all([
+  const solReceived = result.solAmountOut != null ? rawToUi(result.solAmountOut, 9) : null;
+  const valueSol = result.solAmountIn ?? solReceived;
+  const [metadata, pool, solUsd] = await Promise.all([
     token ?? jupiterToken(base.tokenMint, 3_000).catch(() => null),
     largestTokenPool(base.tokenMint),
+    valueSol != null ? solPriceUsd() : null,
   ]);
   const decimals = tokenDecimals ?? metadata?.decimals ?? null;
   const rawAmount = result.tokenAmountOut ?? result.tokenAmountIn ?? null;
@@ -175,7 +188,8 @@ async function copytradeHistory(base, result, token, tokenDecimals) {
     tokenAmount,
     tokenAmountRaw: rawAmount,
     solSpent: result.solAmountIn ?? null,
-    solReceived: result.solAmountOut != null ? rawToUi(result.solAmountOut, 9) : null,
+    solReceived,
+    valueUsd: Number.isFinite(solUsd) && solUsd > 0 ? valueSol * solUsd : null,
     entryPriceSol: tokenAmount > 0 && result.solAmountIn != null ? result.solAmountIn / tokenAmount : null,
     marketPriceUsd: metadata?.usdPrice ?? null,
     marketCapUsd: metadata?.mcap ?? null,

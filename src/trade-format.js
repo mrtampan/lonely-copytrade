@@ -10,6 +10,10 @@ export function formatCopytradeEvent(trade) {
   else if (trade.tokenAmountRaw != null) lines.push(`Token amount (raw units): ${esc(trade.tokenAmountRaw)}`);
   if (trade.solSpent != null) lines.push(`Spent: ${format(trade.solSpent)} SOL`);
   if (trade.solReceived != null) lines.push(`Received: ${format(trade.solReceived)} SOL`);
+  const valueSol = isBuy ? trade.solSpent : trade.solReceived;
+  const valueUsd = trade.valueUsd?.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  lines.push(`Value (SOL): ${valueSol == null ? 'N/A' : `${format(valueSol)} SOL`}`);
+  lines.push(`Value (USD): ${valueUsd ?? 'N/A'}`);
   if (trade.botSignature) lines.push(`<a href="https://solscan.io/tx/${encodeURIComponent(trade.botSignature)}">View bot transaction</a>`);
   return lines.join('\n');
 }
